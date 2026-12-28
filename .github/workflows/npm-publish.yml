@@ -34,11 +34,41 @@ jobs:
           registry-url: 'https://npm.pkg.github.com'
           scope: '@pedrol3001'
 
+      - name: Check whether this version is published
+        id: release
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          name="$(jq -er .name package.json)"
+          version="$(jq -er .version package.json)"
+          metadata="$RUNNER_TEMP/chess3001-npm-metadata.json"
+          status="$(curl --silent --show-error --retry 2 --output "$metadata" --write-out '%{http_code}' \
+            --header "Authorization: Bearer $NODE_AUTH_TOKEN" \
+            "https://npm.pkg.github.com/${name/\//%2F}")"
+          case "$status" in
+            200)
+              jq -e '.versions | type == "object"' "$metadata" > /dev/null
+              if jq -e --arg version "$version" '.versions | has($version)' "$metadata" > /dev/null; then
+                echo "::notice::$name@$version is already published."
+                exit 0
+              fi
+              ;;
+            404) ;;
+            *)
+              echo "::error::GitHub Packages returned HTTP $status while checking $name@$version."
+              exit 1
+              ;;
+          esac
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
+
       - name: Install dependencies
+        if: steps.release.outputs.publish == 'true'
         run: npm ci
 
       # prepublishOnly builds the package.
       - name: Publish to GitHub Packages
+        if: steps.release.outputs.publish == 'true'
         run: npm publish
         env:
-          NODE_AUTH_TOKEN: ${{secrets.GITHUB_TOKEN}}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
